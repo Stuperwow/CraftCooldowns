@@ -1,9 +1,0 @@
-## Interface: 16001
-## Title: CraftCooldowns
-## Notes: Tracks crafting cooldowns (Mooncloth, transmutes, Salt Shaker...) on all your characters and pops up when one is ready. /ccd
-## Author: Tim
-## Version: 1.0.0
-## SavedVariables: CraftCooldownsDB
-## IconTexture: Interface\AddOns\CraftCooldowns\CraftCooldowns.tga
-
-CraftCooldowns.lua
