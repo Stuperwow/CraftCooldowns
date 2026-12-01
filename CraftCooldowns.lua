@@ -128,8 +128,7 @@ local function Record(name, remaining, duration, info)
 		e = {}
 		c.cds[key] = e
 	end
-	-- Ignore tiny drift between checks of the same cooldown
-	if math.abs((e.readyAt or 0) - readyAt) > 60 then e.notified = nil end
+	e.notified = nil -- old versions used this; reminders now repeat until the craft is done
 	e.readyAt = readyAt
 	e.name = key
 	e.recipe = name
@@ -229,13 +228,15 @@ end
 
 local popup
 local RefreshWindow -- forward
+local hiddenUntilLogin = {} -- [entry] = readyAt you clicked OK on (this session only)
+local snoozeUntil = {}      -- [entry] = GetTime() to show it again
 
 local function AllReady()
 	local list = {}
 	local now = time()
 	for char, c in pairs(db.chars) do
 		for _, e in pairs(c.cds) do
-			if not e.ignored and e.readyAt <= now and e.notified ~= e.readyAt then
+			if not e.ignored and e.readyAt <= now then
 				list[#list + 1] = { char = char, e = e }
 			end
 		end
@@ -283,26 +284,42 @@ local function CreatePopup()
 	popup.ok = CreateFrame("Button", nil, popup, "UIPanelButtonTemplate")
 	popup.ok:SetSize(110, 22)
 	popup.ok:SetPoint("BOTTOMRIGHT", -16, 14)
-	popup.ok:SetText("Got it")
+	popup.ok:SetText("OK")
 	popup.ok:SetScript("OnClick", function()
-		for _, it in ipairs(popup.items or {}) do it.e.notified = it.e.readyAt end
+		for _, it in ipairs(popup.items or {}) do hiddenUntilLogin[it.e] = it.e.readyAt end
 		popup:Hide()
 		if RefreshWindow then RefreshWindow() end
 	end)
-	popup.later = CreateFrame("Button", nil, popup, "UIPanelButtonTemplate")
-	popup.later:SetSize(110, 22)
-	popup.later:SetPoint("RIGHT", popup.ok, "LEFT", -6, 0)
-	popup.later:SetText("Remind me later")
-	popup.later:SetScript("OnClick", function() popup:Hide() end)
-	popup.later:SetScript("OnEnter", function(self)
+	popup.ok:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:SetText("Remind me later")
-		GameTooltip:AddLine("Shows these again next time you log in.", 1, 1, 1)
+		GameTooltip:SetText("OK")
+		GameTooltip:AddLine("Hides these until your next login. They keep coming back at every login until you do the craft.", 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
-	popup.later:SetScript("OnLeave", GameTooltip_Hide)
+	popup.ok:SetScript("OnLeave", GameTooltip_Hide)
+	popup.later = CreateFrame("Button", nil, popup, "UIPanelButtonTemplate")
+	popup.later:SetSize(150, 22)
+	popup.later:SetPoint("RIGHT", popup.ok, "LEFT", -6, 0)
+	popup.later:SetText("Remind me in 1 hour")
+	popup.later:SetScript("OnClick", function()
+		for _, it in ipairs(popup.items or {}) do snoozeUntil[it.e] = GetTime() + 3600 end
+		popup:Hide()
+	end)
 	popup.lines = {}
 	popup:Hide()
+end
+
+-- A pop-up can appear right where you're clicking. Ignore clicks on its buttons for a moment
+-- so a stray click can't dismiss it before you've seen it.
+local guardCount = 0
+local function GuardButtons()
+	popup.ok:Disable()
+	popup.later:Disable()
+	guardCount = guardCount + 1
+	local g = guardCount
+	C_Timer.After(1.5, function()
+		if guardCount == g then popup.ok:Enable(); popup.later:Enable() end
+	end)
 end
 
 local function ShowPopup(list)
@@ -335,24 +352,29 @@ local function ShowPopup(list)
 	for i = #list + 1, #popup.lines do popup.lines[i]:Hide() end
 	popup:SetHeight(-y + 46)
 	popup:Show()
+	GuardButtons()
 	if db.sound ~= false then PlaySound(SOUNDKIT and SOUNDKIT.UI_PROFESSIONS_WINDOW_OPEN or 8959, "Master") end
 end
 
-local shownThisSession = {} -- [entry] = readyAt already shown this session (for "later")
+local shownThisSession = {} -- [entry] = readyAt already announced this session
 
+-- Ready cooldowns, minus any you've hidden until next login or snoozed.
 local function CheckReady(atLogin)
 	if not db then return end
-	local list = AllReady()
-	local fresh = {}
-	for _, it in ipairs(list) do
-		if atLogin or shownThisSession[it.e] ~= it.e.readyAt then
-			fresh[#fresh + 1] = it
-			shownThisSession[it.e] = it.e.readyAt
+	local due, fresh = {}, {}
+	for _, it in ipairs(AllReady()) do
+		local e = it.e
+		local hidden = hiddenUntilLogin[e] == e.readyAt
+		local snoozed = snoozeUntil[e] and GetTime() < snoozeUntil[e]
+		if not hidden and not snoozed then
+			if snoozeUntil[e] then snoozeUntil[e] = nil; shownThisSession[e] = nil end -- snooze is over: show again
+			due[#due + 1] = it
+			if shownThisSession[e] ~= e.readyAt then fresh[#fresh + 1] = it; shownThisSession[e] = e.readyAt end
 		end
 	end
 	if #fresh > 0 then
 		for _, it in ipairs(fresh) do Print(("|cff40ff40ready|r - %s on %s."):format(it.e.name, it.char)) end
-		ShowPopup(atLogin and list or fresh)
+		ShowPopup(due)
 	end
 	if RefreshWindow then RefreshWindow() end
 end
@@ -570,6 +592,9 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
 			-- Cooldown shows up a moment after the cast
 			C_Timer.After(1, function()
 				CheckSpell(spellID)
+				-- Only read recipes while a profession window is open; closed, it can report stale zeros.
+				local pf = ProfessionsFrame or TradeSkillFrame
+				if pf and pf:IsShown() then ScanProfession() end
 				if pendingItemUse then CheckItem(pendingItemUse); pendingItemUse = nil end
 				if win and win:IsShown() then RefreshWindow() end
 			end)

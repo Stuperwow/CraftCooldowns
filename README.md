@@ -18,7 +18,10 @@ Each cooldown is saved with its exact ready time, so a crafter's timers keep cou
 
 - **At login**: a pop-up lists every cooldown that's ready on any character, e.g. "Mooncloth on Phlin Debt".
 - **While playing**: when a cooldown comes up on any character, you get a pop-up and a line in chat within 30 seconds.
-- **Got it** stops the reminder until that cooldown is used again. **Remind me later** shows it again at your next login.
+- **The reminder keeps coming back at every login until you actually do the craft.** It only stops once a new cooldown starts.
+- **OK** hides it until your next login. **Remind me in 1 hour** brings it back in an hour.
+- The buttons ignore clicks for the first second and a half, so a stray click while you're logging in can't dismiss it before you see it.
+- Ready cooldowns are also listed in chat at every login.
 
 ## The overview
 
