@@ -143,12 +143,10 @@ local function CheckSpell(id, prof)
 	local name = SpellName(id)
 	if not name then return end
 	local rem, dur = SpellRemaining(id)
-	if rem == nil then return end
-	if rem == 0 then
-		local e = db.chars[me] and db.chars[me].cds[KeyFor(name)]
-		if e and Knows(id) and e.readyAt > time() then e.readyAt = time() end
-		return
-	end
+	-- Only trust a running cooldown. Forever's client reports 0 for profession recipes even
+	-- while they're on cooldown, so a 0 must never mark something ready early - readiness
+	-- comes from the saved ready time (or the profession window itself).
+	if not rem or rem <= 0 then return end
 	Record(name, rem, dur, { spellID = id, icon = SpellIcon(id), prof = prof })
 end
 
@@ -165,8 +163,18 @@ local function CheckItem(id)
 	Record(name, rem, dur, { itemID = id, icon = icon, prof = "Item" })
 end
 
--- Read every recipe with a cooldown from the open profession window.
+-- Read every recipe's cooldown from the open profession window. Recipes that share an entry
+-- (transmutes) keep the LONGEST remaining time, so a ready 1-hour transmute can't mark the shared
+-- Arcanite-style cooldown ready early.
 local function ScanProfession()
+	local best = {} -- key -> { name, remaining, info }
+	local function Add(name, cd, info)
+		if not name or not cd or IsSecret(cd) then return end
+		local key = KeyFor(name)
+		local b = best[key]
+		if not b or cd > b.remaining then best[key] = { name = name, remaining = cd, info = info } end
+	end
+	local done = false
 	-- Modern profession UI
 	if C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeCooldown then
 		local prof
@@ -175,32 +183,28 @@ local function ScanProfession()
 			prof = ok and p and p.professionName
 		end
 		local ok, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
-		if ok and ids then
+		if ok and ids and #ids > 0 then
+			done = true
 			for _, rid in ipairs(ids) do
 				local okI, info = pcall(C_TradeSkillUI.GetRecipeInfo, rid)
 				if okI and info and info.learned then
 					local okC, cd = pcall(C_TradeSkillUI.GetRecipeCooldown, rid)
-					if okC and cd and not IsSecret(cd) and cd > 0 then
-						Record(info.name, cd, nil, { spellID = rid, icon = info.icon, prof = prof })
-					end
+					if okC then Add(info.name, cd or 0, { spellID = rid, icon = info.icon, prof = prof }) end
 				end
 			end
-			return
 		end
 	end
 	-- Classic profession UI
-	if GetNumTradeSkills and GetTradeSkillCooldown then
+	if not done and GetNumTradeSkills and GetTradeSkillCooldown then
 		local prof = GetTradeSkillLine and GetTradeSkillLine()
 		for i = 1, GetNumTradeSkills() do
 			local name, kind = GetTradeSkillInfo(i)
 			if kind ~= "header" then
-				local cd = GetTradeSkillCooldown(i)
-				if cd and cd > 0 then
-					Record(name, cd, nil, { icon = GetTradeSkillIcon and GetTradeSkillIcon(i), prof = prof })
-				end
+				Add(name, GetTradeSkillCooldown(i) or 0, { icon = GetTradeSkillIcon and GetTradeSkillIcon(i), prof = prof })
 			end
 		end
 	end
+	for _, b in pairs(best) do Record(b.name, b.remaining, nil, b.info) end
 end
 
 local function LoginScan()
